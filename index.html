@@ -3,7 +3,18 @@
 
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Ícono y modo app para la pantalla de inicio del celular.
+         Los archivos van en la misma carpeta del repositorio que este HTML. -->
+    <link rel="manifest" href="manifest.webmanifest" />
+    <!-- Ícono de la pestaña, incluido en el propio archivo (no depende de otro archivo en GitHub) -->
+    <link rel="icon" type="image/png" sizes="64x64" href="data:image/png;base64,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" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <meta name="theme-color" content="#16213E" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Recibos" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Recibos de Sueldo — Empleados de Comercio</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link
@@ -37,6 +48,10 @@
         body {
             margin: 0;
             padding: 0;
+        }
+
+        html {
+            background: var(--navy);
         }
 
         body {
@@ -802,10 +817,23 @@
             display: none;
         }
 
+        /* Abierta desde la pantalla de inicio (iPhone): deja lugar para la
+           barra de estado (hora, batería) y la "isla" superior. */
+        .topbar {
+            padding-top: max(18px, env(safe-area-inset-top));
+            padding-left: max(28px, env(safe-area-inset-left));
+            padding-right: max(28px, env(safe-area-inset-right));
+        }
+
+        .footer-note {
+            padding-bottom: max(14px, env(safe-area-inset-bottom));
+        }
+
         /* ===================== Celular y tablet chica ===================== */
         @media (max-width: 820px) {
             .topbar {
                 padding: 14px 16px;
+                padding-top: max(14px, env(safe-area-inset-top));
                 flex-direction: column;
                 align-items: stretch;
                 gap: 10px;
@@ -813,6 +841,18 @@
 
             .brand {
                 align-items: center;
+                gap: 8px;
+                min-width: 0;
+            }
+
+            .brand .mark {
+                font-size: 19px;
+                white-space: nowrap;
+            }
+
+            .brand .tag {
+                font-size: 10px;
+                letter-spacing: 1px;
             }
 
             .empresa-toggle {
@@ -939,6 +979,28 @@
                 padding: 10px;
             }
 
+            /* iPhone: los campos de fecha/mes tienen un ancho mínimo propio y se
+               salían de la tarjeta; se fuerzan al ancho de la columna. */
+            .field input[type=date],
+            .field input[type=month] {
+                -webkit-appearance: none;
+                appearance: none;
+                display: block;
+                min-width: 0;
+                max-width: 100%;
+                width: 100%;
+                text-align: left;
+                min-height: 44px;
+            }
+
+            .field input::-webkit-date-and-time-value {
+                text-align: left;
+            }
+
+            .field {
+                min-width: 0;
+            }
+
             .actions-row {
                 flex-direction: column;
             }
@@ -1006,11 +1068,12 @@
             }
         }
 
-        @media (max-width: 420px) {
+        @media (max-width: 560px) {
             .topbar-fields {
                 grid-template-columns: 1fr;
             }
 
+            /* En celular, un campo por renglón: los nombres y montos se leen completos */
             .grid {
                 grid-template-columns: 1fr;
             }
@@ -1797,10 +1860,12 @@
                 const resp = await fetch(urlDatos(cfg), {
                     headers: cabeceraClave(cfg), cache: "no-store"
                 });
-                const data = await resp.json().catch(() => null);
-                return { ok: resp.ok, status: resp.status, data };
+                const texto = await resp.text();
+                let data = null;
+                try { data = JSON.parse(texto); } catch (e) { /* no es JSON */ }
+                return { ok: resp.ok, status: resp.status, data, texto };
             } catch (err) {
-                return { ok: false, status: 0, data: null };
+                return { ok: false, status: 0, data: null, texto: String(err && err.message || err) };
             }
         }
 
@@ -1812,10 +1877,21 @@
                     body: JSON.stringify(cuerpo),
                     keepalive: !!keepalive,
                 });
-                return { ok: resp.ok, status: resp.status };
+                const texto = await resp.text().catch(() => "");
+                let data = null;
+                try { data = JSON.parse(texto); } catch (e) { /* no es JSON */ }
+                return { ok: resp.ok, status: resp.status, data, texto };
             } catch (err) {
-                return { ok: false, status: 0 };
+                return { ok: false, status: 0, data: null, texto: String(err && err.message || err) };
             }
+        }
+
+        // Explica en castellano por qué falló la conexión con el Worker.
+        function explicarErrorNube(r) {
+            if (r.status === 0) return "No se pudo conectar con el Worker (sin internet, dirección mal escrita o la variable ORIGENES no coincide con la dirección de la app)";
+            if (r.data && r.data.error) return `El Worker respondió: ${r.data.error} (código ${r.status})`;
+            if (r.ok && !r.data) return "La dirección responde, pero no es el Worker de la app (¿se pegó el código de worker.js y se tocó Deploy?)";
+            return `Error del Worker (código ${r.status})`;
         }
 
         const horaAhora = () => new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
@@ -4248,7 +4324,7 @@
                 } else if (r.status === 401) {
                     setEstadoNube({ tipo: "error", texto: "El Worker pide clave: borrá el secret CLAVE en Cloudflare" });
                 } else {
-                    setEstadoNube({ tipo: "offline", texto: "Sin conexión con la nube — guardado en este dispositivo, se reintenta solo" });
+                    setEstadoNube({ tipo: "offline", texto: explicarErrorNube(r) + " — guardado en este dispositivo, se reintenta solo" });
                     timerSubida.current = setTimeout(() => subirAhora(), REINTENTO_MS);
                 }
             }
@@ -4272,7 +4348,8 @@
                     return;
                 }
                 if (!r.ok || !r.data) {
-                    setEstadoNube({ tipo: "offline", texto: "Sin conexión con la nube — guardado en este dispositivo, se reintenta solo" });
+                    console.warn("Nube:", r.status, r.texto);
+                    setEstadoNube({ tipo: "offline", texto: explicarErrorNube(r) + " — guardado en este dispositivo" });
                     return;
                 }
                 const remoto = r.data;
