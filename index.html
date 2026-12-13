@@ -1896,6 +1896,17 @@
 
         const horaAhora = () => new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
 
+        // Convierte montos escritos como "18.115,43", "18115,43" o "18115.43".
+        function parseMonto(v) {
+            if (v === undefined || v === null) return NaN;
+            let s = String(v).replace(/[$\s*]/g, "");
+            if (s === "") return NaN;
+            if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+            return parseFloat(s);
+        }
+        const normalizarNombre = (s) => (s || "").toString().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+            .replace(/\*/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+
         /* ===================== Utilidades ===================== */
 
         const fmt = (n) => {
@@ -2176,7 +2187,14 @@
             const dpBasLiq = parseFloat((dp.basicosLiq || {})[emp.categoria]) || 0;
             const dpBasCorr = parseFloat((dp.basicosCorr || {})[emp.categoria]) || parseFloat((escalaGeneral.basicos || {})[emp.categoria]) || 0;
             const difBasicoCat = dpBasLiq > 0 ? dpBasCorr - dpBasLiq : 0;
-            const difParBasico = aplicaDifPar ? difBasicoCat * fraccion : 0;
+            // Jornada parcial: si en ese mes tuvo otra cantidad de horas, se
+            // cargan en su liquidación y la diferencia usa esas horas.
+            const dpHorasMes = parseFloat(liq.difParHoras) || 0;
+            const fracDifPar = (jornada === "PARCIAL" && dpHorasMes > 0) ? Math.min(dpHorasMes, HORAS_JORNADA_COMPLETA) / HORAS_JORNADA_COMPLETA : fraccion;
+            const horasBaseDifPar = (jornada === "PARCIAL" && dpHorasMes > 0) ? Math.min(dpHorasMes, HORAS_JORNADA_COMPLETA) : horasBaseInasistencia;
+            // "Solo Suma Fija": el empleado cobra la diferencia de Suma Fija pero no la de básico.
+            const dpSoloSF = !!liq.difParSoloSumaFija;
+            const difParBasico = aplicaDifPar && !dpSoloSF ? difBasicoCat * fracDifPar : 0;
             // Novedades de ese mes (cargadas en la liquidación del empleado):
             // horas extra, inasistencias y días de vacaciones. La diferencia de
             // cada concepto se calcula igual que en el recibo normal, pero
@@ -2188,7 +2206,7 @@
             const difParHE = dpHE50 * (difParBasico / 200) * 1.5 + dpHE100 * (difParBasico / 200) * 2;
             const difParAntigBasico = difParBasico * antigPct / 100;
             const difParAntig = difParAntigBasico + difParHE * antigPct / 100;
-            const difParInasist = dpInasist * ((difParBasico + difParAntigBasico) / horasBaseInasistencia);
+            const difParInasist = dpInasist * ((difParBasico + difParAntigBasico) / horasBaseDifPar);
             const difParBrutoPres = difParBasico + difParAntig + difParHE - difParInasist;
             const difParPresFlag = liq.difParPresentismo !== undefined ? liq.difParPresentismo : !!liq.presentismo;
             const difParPres = difParPresFlag ? difParBrutoPres * 0.0833 : 0;
@@ -2196,7 +2214,13 @@
             const dpNoRemLiq = parseFloat(dp.noRemLiq) || 0;
             const dpNoRemCorr = parseFloat(dp.noRemCorr) || parseFloat(escalaGeneral.noRemunerativo) || 0;
             const difNoRemCat = difParActiva && dpNoRemLiq > 0 ? dpNoRemCorr - dpNoRemLiq : 0;
-            const difParNoRemBase = aplicaDifPar ? difNoRemCat * fraccion : 0;
+            const difParNoRemBase = aplicaDifPar && !dpSoloSF ? difNoRemCat * fracDifPar : 0;
+            // Suma Fija de ese mes que no se pagó: igual que la Suma Fija, sin
+            // aportes ni ningún otro concepto, directo al neto.
+            const difParSFFijo = parseMonto(liq.difParSFFijo);
+            const difParSumaFija = !aplicaDifPar ? 0
+                : !isNaN(difParSFFijo) ? difParSFFijo
+                : (parseFloat(dp.sumaFija) || 0) * fracDifPar;
             const difParNoRemAntig = difParNoRemBase * antigPct / 100;
             const difParNoRemPres = difParPresFlag ? (difParNoRemBase + difParNoRemAntig) * 0.0833 : 0;
             const difParitariaNoRem = difParNoRemBase + difParNoRemAntig + difParNoRemPres;
@@ -2205,7 +2229,11 @@
             // que genera aportes), aplicada a las diferencias. Va dentro del
             // concepto remunerativo, igual que el plus vacacional.
             const difParPlusVac = Math.max(0, difParBrutoPres + difParPres + difParitariaNoRem) * dpDiasVac * (1 / 25 - 1 / 30);
-            const difParitariaRem = difParBrutoPres + difParPres + difParPlusVac;
+            // Monto fijo ("dato duro") cargado para el empleado: reemplaza el
+            // cálculo y se usa tal cual. Genera los aportes de este recibo.
+            const difParRemFijo = parseMonto(liq.difParRemFijo);
+            const difParRemEsFijo = aplicaDifPar && !isNaN(difParRemFijo);
+            const difParitariaRem = difParRemEsFijo ? difParRemFijo : difParBrutoPres + difParPres + difParPlusVac;
 
             const totalRemunerativo = brutoParaPresentismo + presentismoMonto + plusVacacional + difParitariaRem;
 
@@ -2251,7 +2279,7 @@
             // va directo al neto. Se suma solo al bruto y al costo laboral.
             const sumaFija = (parseFloat(escalaGeneral.sumaFija) || 0) * fraccion;
             const sumaFijaConcepto = "Suma Fija";
-            const noRemunerativoTotal = noRemunerativo + sumaFija;
+            const noRemunerativoTotal = noRemunerativo + sumaFija + difParSumaFija;
 
             const totalBruto = totalRemunerativo + noRemunerativoTotal;
             const neto = totalBruto - totalDeducciones;
@@ -2292,7 +2320,7 @@
             const contribOS = baseCalculoOS * contribOSPct / 100;
             const contribART = baseContribOSART * contribARTPct / 100;
             const contribSVCVO = parseFloat(escalaGeneral.svcvoMonto) || 0;
-            const costoTotalLaboral = totalRemunerativo + noRemunerativo + sumaFija + contribSS + contribOS + contribART + contribSVCVO;
+            const costoTotalLaboral = totalRemunerativo + noRemunerativo + sumaFija + difParSumaFija + contribSS + contribOS + contribART + contribSVCVO;
 
             return {
                 jornada, fraccion, jornadaLabel: jornadaTexto(emp, false), jornadaLabelCorto: jornadaTexto(emp, true), usarEscala, basico, basicoEscala, noRemEscala,
@@ -2302,7 +2330,7 @@
                 presentismoMonto, totalRemunerativo,
                 noRemunerativoBase, antigNoRemunMonto, presentismoNoRemunMonto, noRemunerativo,
                 sumaFija, sumaFijaConcepto, noRemunerativoTotal,
-                difParActiva, difParMes, difParBasico, difParAntig, difParHE, difParInasist, difParPres, difParPlusVac, difParitariaRem, difParNoRemBase, difParitariaNoRem,
+                difParActiva, difParMes, difParBasico, difParAntig, difParHE, difParInasist, difParPres, difParPlusVac, difParitariaRem, difParNoRemBase, difParitariaNoRem, difParSumaFija, difParRemEsFijo,
                 jubilacion, ley19032, obraSocial, sindical, otrasDeducciones, totalDeducciones,
                 totalBruto, neto, contribPatronalesPct, contribucionesPatronales,
                 contribSS, contribOS, contribART, contribSVCVO, costoTotalLaboral,
@@ -2391,6 +2419,7 @@
                 no_remunerativo_total: n(calc.noRemunerativo),
                 suma_fija_concepto: calc.sumaFija > 0 ? calc.sumaFijaConcepto : "",
                 suma_fija_monto: n(calc.sumaFija),
+                dif_suma_fija: n(calc.difParSumaFija),
                 dif_paritaria_mes: (calc.difParitariaRem || calc.difParitariaNoRem) ? calc.difParMes : "",
                 dif_paritaria_remunerativo: n(calc.difParitariaRem),
                 dif_paritaria_no_remunerativo: n(calc.difParitariaNoRem),
@@ -2684,6 +2713,7 @@
                 ["Presentismo s/no remunerativo", 0, calc.presentismoNoRemunMonto, 0, calc.presentismoNoRemunMonto > 0 ? "8,33%" : ""],
                 [`Dif. paritaria no remunerativa ${calc.difParMes}`.trim(), 0, calc.difParitariaNoRem, 0, ""],
                 [calc.sumaFijaConcepto, 0, calc.sumaFija, 0, ""],
+                [`Dif. Suma Fija ${calc.difParMes}`.trim(), 0, calc.difParSumaFija, 0, ""],
                 ["Jubilación (Ley 24.241)", 0, 0, calc.jubilacion, "11%"],
                 ["Ley 19.032 (INSSJP/PAMI)", 0, 0, calc.ley19032, "3%"],
                 ["Obra Social Aporte Unificado", 0, 0, calc.obraSocial, "3%"],
@@ -3362,7 +3392,9 @@
             );
         }
 
-        function EscalaGeneralView({ escalaGeneral, updateEscalaGeneral, periodoGeneral, updatePeriodoGeneral }) {
+        function EscalaGeneralView({ escalaGeneral, updateEscalaGeneral, periodoGeneral, updatePeriodoGeneral, onAplicarFijos, onBorrarFijos }) {
+            const [tablaFijos, setTablaFijos] = useState("");
+            const [resultadoFijos, setResultadoFijos] = useState(null);
             const [catSeleccionada, setCatSeleccionada] = useState(CATEGORIAS[0]);
             const [catDifPar, setCatDifPar] = useState(CATEGORIAS[0]);
             const dp = escalaGeneral.difParitaria || {};
@@ -3522,13 +3554,20 @@
                                     onChange={e => updateDp({ noRemLiq: e.target.value })} />
                             </div>
                             <div className="field">
+                                <label>Suma Fija no pagada en ese mes ($)</label>
+                                <input type="text" placeholder="Jornada completa, opcional" value={dp.sumaFija || ""}
+                                    onChange={e => updateDp({ sumaFija: e.target.value })} />
+                            </div>
+                            <div className="field">
                                 <label>No remunerativo que correspondía ($)</label>
                                 <input type="text" placeholder={escalaGeneral.noRemunerativo ? `Vacío = actual $ ${fmt(parseFloat(escalaGeneral.noRemunerativo) || 0)}` : "Opcional"} value={dp.noRemCorr || ""}
                                     onChange={e => updateDp({ noRemCorr: e.target.value })} />
                             </div>
                         </div>
                         <div className="hint">
-                            Para pagar en este recibo la diferencia de un mes que se liquidó sin la paritaria. Cargá,
+                            Para pagar en este recibo la diferencia de un mes que se liquidó sin la paritaria. Si ese mes
+                            correspondía una Suma Fija que no se pagó, cargá su monto a jornada completa: se ajusta por la
+                            jornada y va directo al neto, sin aportes, como "Dif. Suma Fija". Cargá,
                             por categoría y a jornada completa, el básico que se liquidó y el que correspondía. La
                             diferencia se ajusta por la jornada de cada empleado y suma su antigüedad y presentismo,
                             igual que el básico, en un solo concepto remunerativo con todos los aportes. Si en ese mes el empleado tuvo
@@ -3540,6 +3579,33 @@
                             vuelva a pagar (los montos quedan guardados). En la
                             liquidación de cada empleado podés destildar "Aplicar diferencia paritaria" (por ejemplo,
                             si ingresó después de ese mes).
+                        </div>
+                        <div style={{ marginTop: 16, borderTop: "1px dashed var(--line-strong)", paddingTop: 14 }}>
+                            <div className="field">
+                                <label>Cargar montos fijos de todos los empleados (pegar tabla)</label>
+                                <textarea value={tablaFijos} onChange={e => setTablaFijos(e.target.value)} rows={6}
+                                    placeholder={"Pegá la tabla: Empleado | Dif. Remunerativo | Dif. No remunerativo\nRuiz Hector Orlando | 18.115,43 | 12.500,00"}
+                                    style={{ width: "100%", fontFamily: "'JetBrains Mono', monospace", fontSize: 13, padding: 10, border: "1px solid var(--line-strong)", borderRadius: 3, background: "#FCFBF8" }} />
+                            </div>
+                            <div className="actions-row">
+                                <button className="btn btn-primary" disabled={!tablaFijos.trim()}
+                                    onClick={() => { const res = onAplicarFijos(tablaFijos); if (res) setResultadoFijos(res); }}>Aplicar a los empleados</button>
+                                <button className="btn btn-ghost" onClick={() => { if (onBorrarFijos()) setResultadoFijos(null); }}>Borrar montos fijos de todos</button>
+                            </div>
+                            {resultadoFijos && (
+                                <div className="hint" style={{ marginTop: 10 }}>
+                                    ✓ Cargados: {resultadoFijos.ok.length} empleado(s).
+                                    {resultadoFijos.sinCoincidir.length > 0 && <span style={{ color: "var(--red)" }}> No encontré: {resultadoFijos.sinCoincidir.join(", ")}.</span>}
+                                    {resultadoFijos.sinDato.length > 0 && <span> Sin fila en la tabla: {resultadoFijos.sinDato.join(", ")}.</span>}
+                                </div>
+                            )}
+                            <div className="hint">
+                                Cada fila: nombre del empleado y, a continuación, la diferencia remunerativa y la de Suma
+                                Fija (las demás columnas, como deducciones o neto, se ignoran: las deducciones las calcula el
+                                recibo). Sirve copiar la tabla desde Excel o un texto con columnas separadas por "|". Los
+                                montos quedan en cada empleado, en "Liquidación → Diferencia de mes anterior", donde se
+                                pueden corregir uno por uno.
+                            </div>
                         </div>
                         </React.Fragment>)}
                     </div>
@@ -3696,7 +3762,7 @@
                             otras_remuneraciones_concepto, otras_remuneraciones_monto, no_remunerativo_concepto,
                             no_remunerativo_base, no_remunerativo_antiguedad, no_remunerativo_presentismo,
                             no_remunerativo_total, suma_fija_concepto, suma_fija_monto, dif_paritaria_mes,
-                            dif_paritaria_remunerativo, dif_paritaria_no_remunerativo, jubilacion, ley_19032, obra_social, cuota_sindical,
+                            dif_paritaria_remunerativo, dif_paritaria_no_remunerativo, dif_suma_fija, jubilacion, ley_19032, obra_social, cuota_sindical,
                             otras_deducciones_concepto, otras_deducciones_monto, total_remunerativo,
                             total_deducciones, total_bruto, neto_a_cobrar, contribuciones_patronales_pct,
                             contribuciones_patronales_monto.
@@ -3942,6 +4008,13 @@
                                 <label>Plus vacacional (días)</label>
                                 <input type="text" disabled={liq.aplicarDifParitaria === false} value={liq.difParDiasVac || ""} onChange={e => updateLiq({ difParDiasVac: e.target.value })} />
                             </div>
+                            {emp.jornada === "PARCIAL" && (
+                                <div className="field">
+                                    <label>Horas mensuales en ese mes</label>
+                                    <input type="text" disabled={liq.aplicarDifParitaria === false} placeholder={`Vacío = ${horasParcial(emp)} (actual)`}
+                                        value={liq.difParHoras || ""} onChange={e => updateLiq({ difParHoras: e.target.value })} />
+                                </div>
+                            )}
                         </div>
                         <div className="field checkbox">
                             <input type="checkbox" id="difParPresentismo" disabled={liq.aplicarDifParitaria === false}
@@ -3949,7 +4022,29 @@
                                 onChange={e => updateLiq({ difParPresentismo: e.target.checked })} />
                             <label htmlFor="difParPresentismo">En ese mes correspondía presentismo</label>
                         </div>
-                        {liq.aplicarDifParitaria !== false && (calc.difParitariaRem !== 0 || calc.difParitariaNoRem !== 0) && (
+                        <div className="field checkbox">
+                            <input type="checkbox" id="difParSoloSF" disabled={liq.aplicarDifParitaria === false}
+                                checked={!!liq.difParSoloSumaFija}
+                                onChange={e => updateLiq({ difParSoloSumaFija: e.target.checked })} />
+                            <label htmlFor="difParSoloSF">Pagar solo la diferencia de Suma Fija (sin diferencia de básico)</label>
+                        </div>
+                        <div className="hint" style={{ marginTop: 12, marginBottom: 6 }}>
+                            <strong>Montos fijos (dato duro):</strong> si los cargás, se usan tal cual en este recibo y
+                            reemplazan el cálculo de arriba.
+                        </div>
+                        <div className="grid">
+                            <div className="field">
+                                <label>Dif. remunerativa ($)</label>
+                                <input type="text" disabled={liq.aplicarDifParitaria === false} placeholder="Ej. 18.115,43"
+                                    value={liq.difParRemFijo || ""} onChange={e => updateLiq({ difParRemFijo: e.target.value })} />
+                            </div>
+                            <div className="field">
+                                <label>Dif. Suma Fija ($)</label>
+                                <input type="text" disabled={liq.aplicarDifParitaria === false} placeholder="Ej. 12.500"
+                                    value={liq.difParSFFijo || ""} onChange={e => updateLiq({ difParSFFijo: e.target.value })} />
+                            </div>
+                        </div>
+                        {liq.aplicarDifParitaria !== false && (calc.difParitariaRem !== 0 || calc.difParitariaNoRem !== 0 || calc.difParSumaFija !== 0) && (
                             <table className="calc-table" style={{ marginTop: 12 }}>
                                 <tbody>
                                     <tr><td className="label">Dif. básico</td><td className="amount">$ {fmt(calc.difParBasico)}</td></tr>
@@ -3958,8 +4053,9 @@
                                     <tr><td className="label">Dif. inasistencias</td><td className="amount">$ -{fmt(calc.difParInasist)}</td></tr>
                                     <tr><td className="label">Dif. presentismo</td><td className="amount">$ {fmt(calc.difParPres)}</td></tr>
                                     <tr><td className="label">Dif. plus vacacional</td><td className="amount">$ {fmt(calc.difParPlusVac)}</td></tr>
-                                    <tr className="total"><td>Dif. paritaria {calc.difParMes} (remunerativo)</td><td className="amount">$ {fmt(calc.difParitariaRem)}</td></tr>
+                                    <tr className="total"><td>Dif. paritaria {calc.difParMes} (remunerativo{calc.difParRemEsFijo ? ", monto fijo" : ""})</td><td className="amount">$ {fmt(calc.difParitariaRem)}</td></tr>
                                     {calc.difParitariaNoRem !== 0 && <tr><td className="label">Dif. paritaria no remunerativa</td><td className="amount">$ {fmt(calc.difParitariaNoRem)}</td></tr>}
+                                    {calc.difParSumaFija !== 0 && <tr><td className="label">Dif. Suma Fija (sin aportes)</td><td className="amount">$ {fmt(calc.difParSumaFija)}</td></tr>}
                                 </tbody>
                             </table>
                         )}
@@ -4025,6 +4121,7 @@
                                 <tr><td className="label">Presentismo s/no remunerativo</td><td className="amount">$ {fmt(calc.presentismoNoRemunMonto)}</td></tr>
                                 {calc.difParitariaNoRem !== 0 && <tr><td className="label">Dif. paritaria no remunerativa {calc.difParMes}</td><td className="amount">$ {fmt(calc.difParitariaNoRem)}</td></tr>}
                                 <tr><td className="label">{calc.sumaFijaConcepto} (sin aportes)</td><td className="amount">$ {fmt(calc.sumaFija)}</td></tr>
+                                {calc.difParActiva && <tr><td className="label">Dif. Suma Fija{calc.difParMes ? " " + calc.difParMes : ""} (sin aportes)</td><td className="amount">$ {fmt(calc.difParSumaFija)}</td></tr>}
                                 <tr className="total"><td>Total bruto</td><td className="amount">$ {fmt(calc.totalBruto)}</td></tr>
 
                                 <tr><td className="calc-section-title" colSpan="2">Deducciones</td></tr>
@@ -4197,6 +4294,7 @@
                                 {calc.presentismoNoRemunMonto > 0 && <tr><td>Presentismo s/no remunerativo</td><td className="num"></td><td className="num">$ {fmt(calc.presentismoNoRemunMonto)}</td><td className="num"></td></tr>}
                                 {calc.difParitariaNoRem !== 0 && <tr><td>Dif. paritaria no remunerativa {calc.difParMes}</td><td className="num"></td><td className="num">$ {fmt(calc.difParitariaNoRem)}</td><td className="num"></td></tr>}
                                 {calc.sumaFija > 0 && <tr><td>{calc.sumaFijaConcepto}</td><td className="num"></td><td className="num">$ {fmt(calc.sumaFija)}</td><td className="num"></td></tr>}
+                                {calc.difParSumaFija > 0 && <tr><td>Dif. Suma Fija {calc.difParMes}</td><td className="num"></td><td className="num">$ {fmt(calc.difParSumaFija)}</td><td className="num"></td></tr>}
                                 <tr><td>Jubilación 11%</td><td className="num"></td><td className="num"></td><td className="num">$ {fmt(calc.jubilacion)}</td></tr>
                                 <tr><td>Ley 19.032 3%</td><td className="num"></td><td className="num"></td><td className="num">$ {fmt(calc.ley19032)}</td></tr>
                                 <tr><td>Obra Social Aporte Unificado</td><td className="num"></td><td className="num"></td><td className="num">$ {fmt(calc.obraSocial)}</td></tr>
@@ -4515,6 +4613,57 @@
             }
 
             // Recupera los datos desde un JSON exportado (el autoguardado los guarda solos).
+            // Lee una tabla pegada (columnas con "|" o tabuladores): nombre +
+            // dif. remunerativa + dif. Suma Fija, y la carga en cada empleado.
+            function aplicarMontosFijos(texto) {
+                const filas = [];
+                texto.split(/\r?\n/).forEach(linea => {
+                    const celdas = (linea.includes("|") ? linea.split("|") : linea.split("\t")).map(c => c.trim()).filter(c => c !== "");
+                    if (celdas.length < 3) return;
+                    const nombre = normalizarNombre(celdas[0]);
+                    const rem = parseMonto(celdas[1]), sf = parseMonto(celdas[2]);
+                    if (!nombre || nombre.startsWith("total") || isNaN(rem) || isNaN(sf)) return;
+                    filas.push({ nombre, original: celdas[0].replace(/\*/g, "").trim(), rem, sf });
+                });
+                if (filas.length === 0) {
+                    alert("No encontré filas con nombre y dos montos. Revisá que la tabla tenga: Empleado | Dif. Remunerativo | Dif. No remunerativo.");
+                    return null;
+                }
+                const usados = new Set();
+                const ok = [], sinDato = [];
+                const nuevo = { ...liqPorEmpleado };
+                empleados.forEach(e => {
+                    const n = normalizarNombre(e.nombre);
+                    let f = filas.find(x => x.nombre === n);
+                    if (!f) f = filas.find(x => n && (x.nombre.includes(n) || n.includes(x.nombre)));
+                    if (!f) { sinDato.push(e.nombre || "(sin nombre)"); return; }
+                    usados.add(f);
+                    const fmtNum = (v) => v.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                    nuevo[e.id] = { ...(liqPorEmpleado[e.id] || defaultLiq()), aplicarDifParitaria: true,
+                        difParRemFijo: fmtNum(f.rem), difParSFFijo: fmtNum(f.sf) };
+                    ok.push(e.nombre);
+                });
+                const sinCoincidir = filas.filter(f => !usados.has(f)).map(f => f.original);
+                setLiqPorEmpleado(nuevo);
+                if (!(escalaGeneral.difParitaria || {}).activa) {
+                    updateEscalaGeneral({ difParitaria: { ...(escalaGeneral.difParitaria || {}), activa: true } });
+                }
+                mostrarToast(`Montos fijos cargados en ${ok.length} empleado(s) ✓`);
+                return { ok, sinCoincidir, sinDato };
+            }
+
+            function borrarMontosFijos() {
+                if (!confirm("¿Borrar los montos fijos de diferencia de todos los empleados?")) return false;
+                const nuevo = {};
+                Object.keys(liqPorEmpleado).forEach(id => {
+                    const { difParRemFijo, difParSFFijo, ...resto } = liqPorEmpleado[id];
+                    nuevo[id] = resto;
+                });
+                setLiqPorEmpleado(nuevo);
+                mostrarToast("Montos fijos borrados ✓");
+                return true;
+            }
+
             function importarJSON(e) {
                 const file = e.target.files[0];
                 if (!file) return;
@@ -4710,7 +4859,8 @@
                         <div className="main">
                             {vista === "escala" && (
                                 <EscalaGeneralView escalaGeneral={escalaGeneral} updateEscalaGeneral={updateEscalaGeneral}
-                                    periodoGeneral={periodoGeneral} updatePeriodoGeneral={updatePeriodoGeneral} />
+                                    periodoGeneral={periodoGeneral} updatePeriodoGeneral={updatePeriodoGeneral}
+                                    onAplicarFijos={aplicarMontosFijos} onBorrarFijos={borrarMontosFijos} />
                             )}
                             {vista === "nube" && (
                                 <NubeView nubeCfg={nubeCfg} estadoNube={estadoNube}
