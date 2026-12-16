@@ -2347,10 +2347,12 @@
         // calculan con el mismo criterio que en el sueldo: jubilación y Ley
         // 19.032 solo sobre la porción remunerativa, obra social y sindical sobre
         // el total (con el mismo ajuste por jornada reducida).
-        function calcularAguinaldo(emp, calc, incluirHorasExtra) {
-            // El plus vacacional se excluye siempre de la base del aguinaldo: no
-            // es una remuneración habitual del mes sino un concepto puntual
-            // ligado a los días de vacaciones tomados en ese período.
+        function calcularAguinaldo(emp, calc) {
+            // Base del aguinaldo: todo el remunerativo del mes, CON horas extra.
+            // Quedan afuera el plus vacacional (concepto puntual de las
+            // vacaciones), la diferencia paritaria de otro mes y la Suma Fija
+            // (esta última ya no forma parte de calc.noRemunerativo).
+            const incluirHorasExtra = true;
             const remunerativoBase = (incluirHorasExtra
                 ? calc.totalRemunerativo
                 : calc.totalRemunerativo - calc.he50 - calc.he100 - (calc.antigHEMonto || 0)) - (calc.plusVacacional || 0) - (calc.difParitariaRem || 0);
@@ -3000,7 +3002,7 @@
                 doc.setFont("helvetica", "normal"); doc.setFontSize(6.3);
                 doc.setTextColor(120, 120, 120);
                 const legalTexto = "Art. 121, 122 y 123 - Ley de Contrato de Trabajo N\u00b0 20.744 y Ley 23.041. El S.A.C. equivale al 50% de la mayor remuneraci\u00f3n mensual devengada en el semestre. " +
-                    (aguinaldo.incluirHorasExtra ? "La base incluye horas extra." : "La base no incluye horas extra.");
+                    "La base incluye horas extra; no incluye plus vacacional, diferencias de otros períodos ni Suma Fija.";
                 const legalLineas = doc.splitTextToSize(legalTexto, ((right - left) / 2) - 4);
                 doc.text(legalLineas, left + 4, netoY + legalOffsetY);
                 doc.setTextColor(20, 20, 20);
@@ -3044,7 +3046,7 @@
             empleadosConLiq.forEach((item, idx) => {
                 const { emp, liq } = item;
                 const calc = calcularLiquidacion(emp, liq, escalaGeneral);
-                const aguinaldo = calcularAguinaldo(emp, calc, !!liq.aguinaldoIncluirHorasExtra);
+                const aguinaldo = calcularAguinaldo(emp, calc);
                 if (idx > 0) doc.addPage();
                 dibujarPaginaAguinaldo(doc, empresa, emp, liq, calc, aguinaldo);
                 if (!periodoRef) periodoRef = liq.periodo;
@@ -3056,7 +3058,10 @@
         // PDF resumen simple: una tabla con columna "Empleado" y columna
         // "Neto a cobrar", uno por fila, con salto de página automático y una
         // fila de total al final.
-        function generarPDFPlanillaNetos(empresa, empleadosConLiq, escalaGeneral) {
+        // tipo "sueldo" (por defecto) o "aguinaldo": mismo formato, cambia el
+        // neto que se lista (sueldo del mes o S.A.C.) y el título.
+        function generarPDFPlanillaNetos(empresa, empleadosConLiq, escalaGeneral, tipo) {
+            const esAguinaldo = tipo === "aguinaldo";
             const { jsPDF } = window.jspdf;
             const doc = new jsPDF({ unit: "mm", format: "a4" });
 
@@ -3068,8 +3073,16 @@
 
             const filas = empleadosConLiq.map(({ emp, liq }) => {
                 const calc = calcularLiquidacion(emp, liq, escalaGeneral);
-                if (!periodoRef) periodoRef = liq.periodoLabel || liq.periodo || "";
-                return { nombre: emp.nombre || "(sin nombre)", neto: calc.neto };
+                if (!periodoRef) {
+                    if (esAguinaldo) {
+                        const [anioP, mesP] = (liq.periodo || "").split("-").map(x => parseInt(x, 10));
+                        periodoRef = mesP ? `${mesP <= 6 ? "1°" : "2°"} semestre ${anioP}` : "";
+                    } else {
+                        periodoRef = liq.periodoLabel || liq.periodo || "";
+                    }
+                }
+                const neto = esAguinaldo ? calcularAguinaldo(emp, calc).neto : calc.neto;
+                return { nombre: emp.nombre || "(sin nombre)", neto };
             });
             const totalNeto = filas.reduce((acc, f) => acc + (f.neto || 0), 0);
 
@@ -3085,13 +3098,13 @@
                 ly += 5;
                 doc.setFont("helvetica", "bold"); doc.setFontSize(11);
                 doc.setTextColor(20, 20, 20);
-                doc.text(`Planilla de netos a cobrar${periodoRef ? " — " + periodoRef : ""}`, left, ly);
+                doc.text(`${esAguinaldo ? "Planilla de netos de aguinaldo (S.A.C.)" : "Planilla de netos a cobrar"}${periodoRef ? " — " + periodoRef : ""}`, left, ly);
                 ly += 8;
 
                 doc.setDrawColor(20, 20, 20); doc.setLineWidth(0.3);
                 doc.setFont("helvetica", "bold"); doc.setFontSize(9);
                 doc.text("EMPLEADO", left, ly);
-                doc.text("NETO A COBRAR", right, ly, { align: "right" });
+                doc.text(esAguinaldo ? "NETO AGUINALDO" : "NETO A COBRAR", right, ly, { align: "right" });
                 ly += 2;
                 doc.line(left, ly, right, ly);
                 ly += 6;
@@ -3127,7 +3140,7 @@
             doc.text("TOTAL", left, ly);
             doc.text("$ " + fmt(totalNeto), right, ly, { align: "right" });
 
-            const nombreArchivo = `PlanillaNetos_${(empresa.razonSocial || "empresa").replace(/\s+/g, "_")}_${periodoRef.replace(/\s+/g, "_") || "periodo"}.pdf`;
+            const nombreArchivo = `${esAguinaldo ? "PlanillaNetosAguinaldo" : "PlanillaNetos"}_${(empresa.razonSocial || "empresa").replace(/\s+/g, "_")}_${periodoRef.replace(/\s+/g, "_") || "periodo"}.pdf`;
             doc.save(nombreArchivo);
         }
 
@@ -3867,7 +3880,7 @@
             const usarPeriodoGeneral = liq.usarPeriodoGeneral !== false;
             const periodoMostrado = usarPeriodoGeneral ? periodoGeneral.periodo : liq.periodo;
             const fechaPagoRawMostrada = usarPeriodoGeneral ? (periodoGeneral.fechaPagoRaw || "") : (liq.fechaPagoRaw || "");
-            const aguinaldo = calcularAguinaldo(emp, calc, !!liq.aguinaldoIncluirHorasExtra);
+            const aguinaldo = calcularAguinaldo(emp, calc);
             return (
                 <React.Fragment>
                     <div className="card">
@@ -4152,18 +4165,13 @@
 
                     <div className="card">
                         <h3>Aguinaldo (S.A.C.)</h3>
-                        <div className="field checkbox" style={{ marginBottom: 14 }}>
-                            <input type="checkbox" id="aguinaldoHE" checked={!!liq.aguinaldoIncluirHorasExtra}
-                                onChange={e => updateLiq({ aguinaldoIncluirHorasExtra: e.target.checked })} />
-                            <label htmlFor="aguinaldoHE">Incluir horas extra en la base del aguinaldo</label>
-                        </div>
                         <table className="calc-table">
                             <tbody>
                                 <tr>
-                                    <td className="label">Base remunerativo {liq.aguinaldoIncluirHorasExtra ? "(con horas extra)" : "(sin horas extra)"}</td>
+                                    <td className="label">Base remunerativo (con horas extra; sin plus vacacional ni dif. paritaria)</td>
                                     <td className="amount">$ {fmt(aguinaldo.remunerativoBase)}</td>
                                 </tr>
-                                <tr><td className="label">Base no remunerativo</td><td className="amount">$ {fmt(aguinaldo.noRemunerativoBase)}</td></tr>
+                                <tr><td className="label">Base no remunerativo (sin Suma Fija ni dif. paritaria)</td><td className="amount">$ {fmt(aguinaldo.noRemunerativoBase)}</td></tr>
                                 <tr className="total"><td>Base total</td><td className="amount">$ {fmt(aguinaldo.baseTotal)}</td></tr>
                                 <tr><td className="label">S.A.C. bruto</td><td className="amount">$ {fmt(aguinaldo.sacBruto)}</td></tr>
                                 <tr><td className="label">Jubilación 11%</td><td className="amount">$ {fmt(aguinaldo.jubilacion)}</td></tr>
@@ -4778,6 +4786,22 @@
                 mostrarToast(`Planilla de netos con ${empleadosConLiq.length} empleado(s) generada ✓`);
             }
 
+            function onGenerarPlanillaNetosAguinaldoPDF() {
+                if (empleados.length === 0) {
+                    mostrarToast("Todavía no cargaste ningún empleado.");
+                    return;
+                }
+                if (!validarHorasParcial(empleados)) return;
+                const empleadosConLiq = empleados
+                    .filter(e => !CUILS_EXCLUIDOS_REPORTES.includes(soloDigitosCuil(e.cuil)))
+                    .map(e => ({
+                        emp: e,
+                        liq: resolverLiq(liqPorEmpleado[e.id] || defaultLiq(), periodoGeneral)
+                    }));
+                generarPDFPlanillaNetos(empresa, empleadosConLiq, escalaGeneral, "aguinaldo");
+                mostrarToast(`Planilla de netos de aguinaldo con ${empleadosConLiq.length} empleado(s) generada ✓`);
+            }
+
             function onGenerarCosteoServicioPDF() {
                 if (empleados.length === 0) {
                     mostrarToast("Todavía no cargaste ningún empleado.");
@@ -4923,6 +4947,7 @@
                             <button className="btn btn-ghost btn-sm" onClick={onGenerarInformativoPDF}>📄 Recibos Informativos</button>
                             <button className="btn btn-primary btn-sm" onClick={onGenerarTodosAguinaldoPDF}>🎁 Descargar todos los aguinaldos (PDF)</button>
                             <button className="btn btn-ghost btn-sm" onClick={onGenerarPlanillaNetosPDF}>📋 Planilla de netos (PDF)</button>
+                            <button className="btn btn-ghost btn-sm" onClick={onGenerarPlanillaNetosAguinaldoPDF}>📋 Planilla de netos de aguinaldo (PDF)</button>
                             <button className="btn btn-ghost btn-sm" onClick={onGenerarCosteoServicioPDF}>🧾 Costeo del servicio (PDF)</button>
                             <button className="btn btn-ghost btn-sm" onClick={exportarJSON}>⇩ Exportar datos (JSON)</button>
                             <button className="btn btn-ghost btn-sm" onClick={() => fileInputRef.current.click()}>⇧ Importar datos (JSON)</button>
